@@ -85,9 +85,12 @@ jobs:
           test -d "$app"
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
           test -x "$app/Contents/MacOS/$executable"
-          lipo -verify_arch ${{ matrix.arch }} "$app/Contents/MacOS/$executable"
-          plugin=$(find "$app/Contents" -iname 'station-studio*' -print -quit)
-          test -n "$plugin"
+          lipo "$app/Contents/MacOS/$executable" -verify_arch ${{ matrix.arch }}
+          plugin="$app/Contents/PlugIns/station-studio.plugin"
+          test -d "$plugin"
+          plugin_executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plugin/Contents/Info.plist")
+          test -x "$plugin/Contents/MacOS/$plugin_executable"
+          lipo "$plugin/Contents/MacOS/$plugin_executable" -verify_arch ${{ matrix.arch }}
           echo "Station Studio plug-in found: $plugin"
           codesign --verify --deep --strict --verbose=2 "$app"
 
@@ -106,7 +109,7 @@ jobs:
           hdiutil create -volname "Station Studio Test" \
             -srcfolder "$RUNNER_TEMP/station-dmg" -format UDZO -ov "dist/$name.dmg"
           hdiutil verify "dist/$name.dmg"
-          shasum -a 256 "dist/$name.dmg" > "dist/$name.dmg.sha256"
+          (cd dist && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
 
       - name: Upload downloadable macOS test image
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
