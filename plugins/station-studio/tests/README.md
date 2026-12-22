@@ -26,3 +26,13 @@ Use a disposable OBS profile/scene collection and a test account, not a producti
 - Run the same checks on Windows, macOS and Linux before releasing for 24/7 production.
 
 The core tests do not require Qt or libobs. They do not replace desktop integration tests, live network tests, or a long-running soak test.
+
+## Control room and daily rundown
+
+- Open Station Studio and verify the clock, automation mode, actual current scene/programme, countdown and programme progress; manual mode must hide scheduled progress.
+- On the daily rundown choose a date with a dated insert inside a regular slot, a gap, and overnight content. Verify the table covers 00:00–24:00 exactly once with the actual scheduling priority; double-click a program to edit or a gap to add a dated slot.
+- Verify all four output states update without opening settings; start, reconnect and stop test destinations. Confirm byte/dropped-frame counts and activity changes, and that Clear Log only clears the current session log.
+- Test library search by name and path, and verify a hidden selection cannot be accidentally removed or scheduled.
+- Check both Arabic RTL and English LTR at narrow and wide dock widths; use the active OBS theme.
+
+- In the media sequence dialog reorder media items, enter planned time allocations, and schedule across midnight. An invalid allocation or missing file must not add any slots. A file that ends before its allocated time follows the normal fallback behavior; the next scheduled file starts at its assigned time. The sequence is saved as regular dated schedule entries, not as a reusable playlist object.

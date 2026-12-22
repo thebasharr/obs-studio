@@ -12,6 +12,9 @@ class QCheckBox;
 class QComboBox;
 class QDateEdit;
 class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QProgressBar;
 class QListWidget;
 class QPushButton;
 class QTableWidget;
@@ -45,6 +48,11 @@ private:
 	void RestoreOutputs();
 	void RefreshLibrary();
 	void BindLegacyTargets();
+	void UpdateMonitor();
+	void UpdateRundownHighlight(int64_t now);
+	void RecordEvent(const QString &text);
+	void FilterLibrary();
+	void ScheduleMediaSequence();
 
 	void AddSlot(int weekday, int hour, bool oneOffOnSelectedDay);
 	void EditSlot(const std::string &id);
@@ -68,6 +76,12 @@ private:
 	QElapsedTimer outputRetry_;
 	QListWidget *library_;
 	int gridMinutes_ = 30;
+	QString previousOnAir_;
+	QString previousMode_;
+	QString previousError_;
+	QString previousOutputStates_[4];
+	std::vector<Schedule::RundownSegment> rundown_;
+	int highlightedRow_ = -1;
 
 	QTimer *timer_;
 	QLabel *onAir_;
@@ -81,7 +95,15 @@ private:
 	QTableWidget *week_;
 	QListWidget *slotList_;
 	QDateEdit *day_;
-	QListWidget *dayList_;
+	QTableWidget *dayTable_;
+	QLabel *dayCoverage_;
+	QLabel *clock_;
+	QLabel *countdown_;
+	QProgressBar *progress_;
+	QLabel *outputSummary_;
+	QTableWidget *outputTable_;
+	QPlainTextEdit *activityLog_;
+	QLineEdit *librarySearch_;
 	QComboBox *fallback_;
 	QCheckBox *releaseManual_;
 	QCheckBox *radioMonitoring_;

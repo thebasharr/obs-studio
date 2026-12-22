@@ -28,6 +28,13 @@ public:
 	void Stop(Target target);
 	bool Active(Target target) const;
 	QString LastError(Target target) const;
+	struct Telemetry {
+		bool active = false;
+		bool reconnecting = false;
+		uint64_t bytes = 0;
+		int droppedFrames = 0;
+	};
+	Telemetry ReadTelemetry(Target target) const;
 	void StopAll();
 
 	/* Display name of the video encoder in use, empty when none is running. */

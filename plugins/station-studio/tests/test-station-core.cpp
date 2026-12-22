@@ -294,6 +294,71 @@ static void TestRetryDeadlineAndInterruptedFailure()
  CHECK(resume.type == SchedulerEngine::Decision::Type::Play && resume.occurrence->slot.id == "a");
 }
 
+static void TestRundownCoverageAndPriority()
+{
+	Schedule sch;
+	auto regular = MakeSlot("regular", 60, 240);
+	auto insert = MakeSlot("insert", 120, 60);
+	insert.date = CivilDate{2026, 10, 24};
+	auto disabled = MakeSlot("disabled", 90, 10);
+	disabled.enabled = false;
+	sch.entries = {regular, insert, disabled};
+	const auto day = CivilDate{2026, 10, 24};
+	const auto list = sch.BuildRundown(day);
+	CHECK(list.size() == 5);
+	if (list.size() != 5)
+		return;
+	CHECK(!list[0].occurrence && !list[4].occurrence);
+	CHECK(list[1].occurrence && list[1].occurrence->slot.id == "regular");
+	CHECK(list[2].occurrence && list[2].occurrence->slot.id == "insert");
+	CHECK(list[3].occurrence && list[3].occurrence->slot.id == "regular");
+	CHECK(list[0].startSeconds == ToLocalSeconds(day, 0));
+	CHECK(list.back().endSeconds == ToLocalSeconds(day, 0) + kSecondsPerDay);
+	for (size_t i = 1; i < list.size(); ++i)
+		CHECK(list[i - 1].endSeconds == list[i].startSeconds);
+}
+
+static void TestRundownOvernightAndEmpty()
+{
+	Schedule sch;
+	const auto day = CivilDate{2026, 10, 25};
+	const auto empty = sch.BuildRundown(day);
+	CHECK(empty.size() == 1 && !empty[0].occurrence);
+	CHECK(empty[0].endSeconds - empty[0].startSeconds == kSecondsPerDay);
+	auto night = MakeSlot("night", 23 * 60, 180, 1u << 6);
+	sch.entries.push_back(night);
+	const auto list = sch.BuildRundown(day);
+	CHECK(list.size() == 2);
+	if (list.size() != 2)
+		return;
+	CHECK(list[0].occurrence && list[0].occurrence->slot.id == "night");
+	CHECK(list[0].endSeconds - list[0].startSeconds == 2 * 3600);
+	CHECK(!list[1].occurrence);
+}
+
+static void TestMediaSequence()
+{
+	Schedule sch;
+	const CivilDate date{2026, 10, 24};
+	CHECK(!sch.AppendMediaSequence(date, 0, {{"Invalid", "", 10}}));
+	CHECK(!sch.AppendMediaSequence(date, 0, {{"Long", "one.mp4", 1440}, {"Extra", "two.mp4", 1}}));
+	CHECK(sch.entries.empty());
+	CHECK(sch.AppendMediaSequence(date, 23 * 60 + 45,
+		{{"One", "one.mp4", 15}, {"Two", "two.mp4", 30}}));
+	CHECK(sch.entries.size() == 2);
+	if (sch.entries.size() != 2)
+		return;
+	CHECK(sch.entries[0].date == (CivilDate{2026, 10, 24}));
+	CHECK(sch.entries[1].date == (CivilDate{2026, 10, 25}));
+	CHECK(sch.entries[1].startMinute == 0);
+	CHECK(sch.entries[0].id != sch.entries[1].id);
+	CHECK(!sch.entries[0].loop && !sch.entries[1].loop);
+	const auto first = sch.ActiveAt(At(2026, 10, 24, 23, 45));
+	const auto second = sch.ActiveAt(At(2026, 10, 25, 0, 5));
+	CHECK(first && first->slot.title == "One");
+	CHECK(second && second->slot.title == "Two");
+}
+
 int main()
 {
 	TestCalendar();
@@ -312,6 +377,9 @@ int main()
 	TestDayIncludesOvernight();
 	TestDatedOverlap();
 	TestRetryDeadlineAndInterruptedFailure();
+	TestRundownCoverageAndPriority();
+	TestRundownOvernightAndEmpty();
+	TestMediaSequence();
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

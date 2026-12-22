@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <set>
 #include <tuple>
 
@@ -206,6 +207,67 @@ std::optional<Schedule::Change> Schedule::NextChange(int64_t nowSeconds, int hor
 		}
 	}
 	return std::nullopt;
+}
+
+std::vector<Schedule::RundownSegment> Schedule::BuildRundown(const CivilDate &date) const
+{
+	const auto start = ToLocalSeconds(date, 0);
+	const auto end = start + kSecondsPerDay;
+	const auto occurrences = OccurrencesOn(date);
+	std::set<int64_t> boundaries{start, end};
+	for (const auto &occ : occurrences) {
+		boundaries.insert(std::clamp(occ.startSeconds, start, end));
+		boundaries.insert(std::clamp(occ.endSeconds, start, end));
+	}
+
+	std::vector<RundownSegment> result;
+	for (auto it = boundaries.begin(), next = std::next(it); next != boundaries.end(); ++it, ++next) {
+		std::optional<Occurrence> winner;
+		for (const auto &occ : occurrences) {
+			if (occ.startSeconds <= *it && *it < occ.endSeconds && (!winner || Beats(occ, *winner)))
+				winner = occ;
+		}
+		const auto key = winner ? winner->Key() : std::string();
+		if (!result.empty()) {
+			const auto &previous = result.back().occurrence;
+			if ((previous ? previous->Key() : std::string()) == key) {
+				result.back().endSeconds = *next;
+				continue;
+			}
+		}
+		result.push_back({*it, *next, std::move(winner)});
+	}
+	return result;
+}
+
+bool Schedule::AppendMediaSequence(const CivilDate &date, int startMinute,
+				   const std::vector<MediaSequenceItem> &items)
+{
+	if (startMinute < 0 || startMinute >= kMinutesPerDay || items.empty() ||
+	    CivilFromDays(DaysFromCivil(date)) != date)
+		return false;
+	int total = 0;
+	for (const auto &item : items) {
+		if (item.path.empty() || item.durationMinutes < 1 || item.durationMinutes > kMinutesPerDay ||
+		    total > kMinutesPerDay - item.durationMinutes)
+			return false;
+		total += item.durationMinutes;
+	}
+	int position = startMinute;
+	for (const auto &item : items) {
+		Slot slot;
+		slot.id = GenerateId();
+		slot.title = item.title.empty() ? item.path : item.title;
+		slot.target = item.path;
+		slot.kind = SlotKind::MediaFile;
+		slot.date = AddDays(date, position / kMinutesPerDay);
+		slot.startMinute = position % kMinutesPerDay;
+		slot.durationMinutes = item.durationMinutes;
+		slot.loop = false;
+		entries.push_back(std::move(slot));
+		position += item.durationMinutes;
+	}
+	return true;
 }
 
 std::vector<Overlap> Schedule::FindOverlaps() const

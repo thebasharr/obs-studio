@@ -111,6 +111,23 @@ public:
 	};
 	std::optional<Change> NextChange(int64_t nowSeconds, int horizonDays = 8) const;
 
+	/* Effective daily playout, including gaps and resumed programmes. Every
+	   second of the selected civil day belongs to exactly one segment. */
+	struct RundownSegment {
+		int64_t startSeconds = 0;
+		int64_t endSeconds = 0;
+		std::optional<Occurrence> occurrence;
+	};
+	std::vector<RundownSegment> BuildRundown(const CivilDate &date) const;
+
+	struct MediaSequenceItem {
+		std::string title;
+		std::string path;
+		int durationMinutes = 0;
+	};
+	/* All-or-nothing insertion of sequential one-off slots, including midnight rollover. */
+	bool AppendMediaSequence(const CivilDate &date, int startMinute, const std::vector<MediaSequenceItem> &items);
+
 	/* Overlaps between recurring slots and any dated exceptions. */
 	std::vector<Overlap> FindOverlaps() const;
 
