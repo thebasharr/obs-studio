@@ -6,6 +6,14 @@ on:
     branches:
       - station-reliability
   workflow_dispatch:
+    inputs:
+      arch:
+        description: Target Mac architecture
+        type: choice
+        default: arm64
+        options:
+          - arm64
+          - x86_64
 
 permissions:
   contents: read
@@ -17,12 +25,13 @@ concurrency:
 jobs:
   macos-test:
     name: macOS (${{ matrix.arch }})
-    runs-on: macos-26
+    runs-on: ${{ matrix.arch == 'x86_64' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x86_64]
+        arch:
+          - ${{ inputs.arch || 'arm64' }}
     env:
       CODESIGN_IDENT: "-"
       CODESIGN_TEAM: ""
@@ -45,6 +54,8 @@ jobs:
           if [[ -d /Applications/Xcode_26.5.app/Contents/Developer ]]; then
             sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
           fi
+          echo "Runner architecture: $(uname -m)"
+          test "$(uname -m)" = "${{ matrix.arch }}"
           xcodebuild -version
           brew bundle --file .github/scripts/.Brewfile
           echo "XCODE_CAS_PATH=$RUNNER_TEMP/xcode-cas" >> "$GITHUB_ENV"
