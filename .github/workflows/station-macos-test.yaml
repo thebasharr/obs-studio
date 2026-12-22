@@ -1,0 +1,117 @@
+name: Station Studio - macOS test build
+run-name: Station Studio macOS test (${{ github.sha }})
+
+on:
+  push:
+    branches:
+      - station-reliability
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: station-macos-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-test:
+    name: macOS (${{ matrix.arch }})
+    runs-on: macos-26
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    env:
+      CODESIGN_IDENT: "-"
+      CODESIGN_TEAM: ""
+      PROVISIONING_PROFILE: ""
+      NSUnbufferedIO: "YES"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out OBS and submodules
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Prepare Xcode and dependencies
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_26.5.app/Contents/Developer ]]; then
+            sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
+          fi
+          xcodebuild -version
+          brew bundle --file .github/scripts/.Brewfile
+          echo "XCODE_CAS_PATH=$RUNNER_TEMP/xcode-cas" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/xcode-cas"
+
+      - name: Run Station Studio scheduler regression tests
+        run: |
+          set -euo pipefail
+          cd plugins/station-studio
+          xcrun clang++ -std=c++17 -Wall -Wextra -Wpedantic -Icore \
+            tests/test-station-core.cpp core/station-schedule.cpp core/scheduler-engine.cpp \
+            -o "$RUNNER_TEMP/station-core-tests"
+          "$RUNNER_TEMP/station-core-tests"
+
+      - name: Configure OBS and disable upstream auto-updates
+        run: |
+          set -euo pipefail
+          cmake -S . --preset macos-ci \
+            -DCMAKE_OSX_ARCHITECTURES:STRING=${{ matrix.arch }} \
+            -DSPARKLE_APPCAST_URL:STRING= \
+            -DSPARKLE_PUBLIC_KEY:STRING=
+
+      - name: Build application
+        run: |
+          set -euo pipefail
+          cd build_macos
+          xcodebuild ONLY_ACTIVE_ARCH=NO \
+            -project obs-studio.xcodeproj \
+            -target obs-studio \
+            -destination 'generic/platform=macOS,name=Any Mac' \
+            -configuration RelWithDebInfo \
+            -parallelizeTargets -hideShellScriptEnvironment build
+
+      - name: Verify and package Station Studio
+        run: |
+          set -euo pipefail
+          app="build_macos/frontend/RelWithDebInfo/OBS.app"
+          test -d "$app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
+          test -x "$app/Contents/MacOS/$executable"
+          lipo -verify_arch ${{ matrix.arch }} "$app/Contents/MacOS/$executable"
+          plugin=$(find "$app/Contents" -iname 'station-studio*' -print -quit)
+          test -n "$plugin"
+          echo "Station Studio plug-in found: $plugin"
+          codesign --verify --deep --strict --verbose=2 "$app"
+
+          mkdir -p "$RUNNER_TEMP/station-dmg" dist
+          ditto "$app" "$RUNNER_TEMP/station-dmg/Station Studio Test.app"
+
+          cat > "$RUNNER_TEMP/station-dmg/READ-ME.txt" <<'NOTES'
+          Station Studio - experimental OBS fork.
+          Copy the app to a test folder, not over an existing OBS installation.
+          Use a separate macOS account or back up existing OBS settings.
+          This build is ad-hoc signed and has not been notarized by Apple.
+          It is intended only for testing; do not use production stream keys.
+          NOTES
+
+          name="Station-Studio-macOS-${{ matrix.arch }}-$GITHUB_SHA"
+          hdiutil create -volname "Station Studio Test" \
+            -srcfolder "$RUNNER_TEMP/station-dmg" -format UDZO -ov "dist/$name.dmg"
+          hdiutil verify "dist/$name.dmg"
+          shasum -a 256 "dist/$name.dmg" > "dist/$name.dmg.sha256"
+
+      - name: Upload downloadable macOS test image
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: station-studio-macos-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
