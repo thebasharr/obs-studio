@@ -19,14 +19,39 @@ bool PlayoutController::IsManagedScene(const char *name)
 	return name && (strcmp(name, kPlayoutScenes[0]) == 0 || strcmp(name, kPlayoutScenes[1]) == 0);
 }
 
+static bool CanClearScene(obs_scene_t *scene);
+
 static OBSSceneAutoRelease GetOrCreateScene(const char *name)
 {
 	OBSSourceAutoRelease source = obs_get_source_by_name(name);
 	if (source) {
 		obs_scene_t *scene = obs_scene_from_source(source);
-		return scene ? obs_scene_get_ref(scene) : nullptr;
+		if (!scene) return nullptr;
+  OBSDataAutoRelease flags = obs_source_get_private_settings(source);
+  if (!obs_data_get_bool(flags, "station_managed_scene") && !CanClearScene(scene))
+   return nullptr;
+  obs_data_set_bool(flags, "station_managed_scene", true);
+  return obs_scene_get_ref(scene);
 	}
-	return obs_scene_create(name);
+	OBSSceneAutoRelease scene = obs_scene_create(name);
+ if (scene) {
+  OBSDataAutoRelease flags = obs_source_get_private_settings(obs_scene_get_source(scene));
+  obs_data_set_bool(flags, "station_managed_scene", true);
+ }
+ return scene;
+}
+
+static bool CanClearScene(obs_scene_t *scene)
+{
+	bool safe = true;
+	obs_scene_enum_items(scene, [](obs_scene_t *, obs_sceneitem_t *item, void *data) {
+		if (!IsManagedSourceName(obs_source_get_name(obs_sceneitem_get_source(item)))) {
+			*static_cast<bool *>(data) = false;
+			return false;
+		}
+		return true;
+	}, &safe);
+	return safe;
 }
 
 static void ClearScene(obs_scene_t *scene)
@@ -151,29 +176,29 @@ OBSSourceAutoRelease PlayoutController::CreateManagedSource(const Slot &slot, QS
 	return source;
 }
 
-bool PlayoutController::PlayScene(const std::string &sceneName, QString &error)
+bool PlayoutController::PlayScene(const std::string &sceneName, QString &error, const std::string &uuid)
 {
-	OBSSourceAutoRelease scene = obs_get_source_by_name(sceneName.c_str());
+	OBSSourceAutoRelease scene = uuid.empty() ? obs_get_source_by_name(sceneName.c_str()) : obs_get_source_by_uuid(uuid.c_str());
 	if (!scene || !obs_scene_from_source(scene)) {
 		error = T("Error.SceneMissing").arg(QString::fromStdString(sceneName));
 		return false;
 	}
-	onAirMedia_ = nullptr;
+	Release();
 	obs_frontend_set_current_scene(scene);
 	return true;
 }
 
-bool PlayoutController::Play(const Slot &slot, QString &error)
+bool PlayoutController::Play(const Slot &slot, QString &error, int64_t elapsedMs)
 {
 	if (slot.kind == SlotKind::Scene) {
-		return PlayScene(slot.target, error);
+		return PlayScene(slot.target, error, slot.targetUuid);
 	}
 
 	OBSSourceAutoRelease content;
 	bool owned = false;
 
 	if (slot.kind == SlotKind::Source) {
-		content = obs_get_source_by_name(slot.target.c_str());
+		content = slot.targetUuid.empty() ? obs_get_source_by_name(slot.target.c_str()) : obs_get_source_by_uuid(slot.targetUuid.c_str());
 		if (!content) {
 			error = T("Error.SourceMissing").arg(QString::fromStdString(slot.target));
 			return false;
@@ -196,28 +221,76 @@ bool PlayoutController::Play(const Slot &slot, QString &error)
 	}
 
 	obs_sceneitem_t *item = obs_scene_add(scene, content);
-	if (item) {
-		FitToCanvas(item);
-	}
+	if (!item) {
+  if (owned) obs_source_remove(content);
+  error = T("Error.CreateSource");
+  return false;
+ }
+ FitToCanvas(item);
 
 	onAirMedia_ = (owned && slot.kind != SlotKind::WebPage) ? obs_source_get_weak_source(content) : nullptr;
 	onAirLoops_ = slot.kind == SlotKind::NetworkStream || slot.loop;
+ pendingSeekMs_ = slot.kind == SlotKind::MediaFile ? elapsedMs : 0;
+ waitTicks_ = 0;
+ expectedSceneUuid_ = obs_source_get_uuid(obs_scene_get_source(scene));
 
 	obs_frontend_set_current_scene(obs_scene_get_source(scene));
 	return true;
 }
 
-PlayoutController::Health PlayoutController::CurrentHealth() const
+bool PlayoutController::PlayEmergency(QString &error)
+{
+ Release();
+ auto scene = PrepareInactiveScene();
+ if (!scene) { error = T("Error.CreateSource"); return false; }
+ OBSDataAutoRelease settings = obs_data_create();
+ obs_data_set_int(settings, "color", 0xff302a24);
+ obs_video_info info{};
+ if (!obs_get_video_info(&info)) { error = T("Error.CreateSource"); return false; }
+ obs_data_set_int(settings, "width", info.base_width);
+ obs_data_set_int(settings, "height", info.base_height);
+ const std::string name = std::string(kManagedSourcePrefix) + "emergency::" +
+  std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+ if (!obs_source_get_display_name("color_source_v3")) { error = T("Error.CreateSource"); return false; }
+ OBSSourceAutoRelease source = obs_source_create("color_source_v3", name.c_str(), settings, nullptr);
+ if (!source) { error = T("Error.CreateSource"); return false; }
+ auto *item = obs_scene_add(scene, source);
+ if (!item) { obs_source_remove(source); error = T("Error.CreateSource"); return false; }
+ FitToCanvas(item);
+ obs_frontend_set_current_scene(obs_scene_get_source(scene));
+ return true;
+}
+
+PlayoutController::Health PlayoutController::CurrentHealth()
 {
 	if (!onAirMedia_) {
 		return Health::Ok;
 	}
 	OBSSourceAutoRelease source = obs_weak_source_get_source(onAirMedia_);
-	if (!source) {
-		return Health::Ok;
-	}
-
-	switch (obs_source_media_get_state(source)) {
+	if (!source) return Health::Error;
+ OBSSourceAutoRelease current = obs_frontend_get_current_scene();
+ if (!current || expectedSceneUuid_ != obs_source_get_uuid(current)) {
+  Release(); // operator took another scene; do not switch it away
+  return Health::Ok;
+ }
+ auto state = obs_source_media_get_state(source);
+ if (state == OBS_MEDIA_STATE_PLAYING) {
+  waitTicks_ = 0;
+  if (pendingSeekMs_ > 0) {
+   const auto duration = obs_source_media_get_duration(source);
+   if (duration > 0) {
+    if (!onAirLoops_ && pendingSeekMs_ >= duration) {
+     pendingSeekMs_ = 0;
+     return Health::Ended;
+    }
+    obs_source_media_set_time(source, onAirLoops_ ? pendingSeekMs_ % duration : pendingSeekMs_);
+    pendingSeekMs_ = 0;
+   }
+  }
+ } else if (++waitTicks_ > 20 && state != OBS_MEDIA_STATE_ENDED && state != OBS_MEDIA_STATE_ERROR) {
+  return Health::Error;
+ }
+ switch (state) {
 	case OBS_MEDIA_STATE_ERROR:
 		return Health::Error;
 	case OBS_MEDIA_STATE_ENDED:
@@ -230,6 +303,9 @@ PlayoutController::Health PlayoutController::CurrentHealth() const
 void PlayoutController::Release()
 {
 	onAirMedia_ = nullptr;
+	pendingSeekMs_ = 0;
+	waitTicks_ = 0;
+	expectedSceneUuid_.clear();
 }
 
 } // namespace station

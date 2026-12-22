@@ -29,9 +29,11 @@ static void OnFrontendEvent(enum obs_frontend_event event, void *)
 		dock->OnCollectionChanging();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
-	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
-		dock->OnCollectionChanged();
-		break;
+  dock->OnCollectionChanged();
+  break;
+ case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
+  dock->OnSceneListChanged();
+  break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		dock->OnExit();
 		break;

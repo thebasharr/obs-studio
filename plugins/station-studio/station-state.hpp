@@ -9,6 +9,10 @@ namespace station {
 struct StationSettings {
 	bool automationEnabled = false;
 	std::string fallbackScene;
+	std::string fallbackUuid;
+	std::vector<std::string> mediaLibrary;
+	bool restoreOutputs = false;
+	int desiredOutputs = 0;
 	bool releaseManualAtNextSlot = false;
 	bool radioMonitoring = true;
 
@@ -22,10 +26,11 @@ struct StationSettings {
 	std::string receiverUrl = "srt://0.0.0.0:9000?mode=listener";
 	/* SRT encryption passphrase (10-79 characters); empty = unencrypted. */
 	std::string receiverPassphrase;
+	bool receiverRequiresPassphrase = false;
 
 	std::string hlsFolder;
 	int hlsPort = 8080;
-	bool hlsLanAccess = true; /* false: player reachable from this computer only */
+	bool hlsLanAccess = false; /* false: player reachable from this computer only */
 
 	std::string youtubeServer = "rtmp://a.rtmp.youtube.com/live2";
 	std::string youtubeKey;

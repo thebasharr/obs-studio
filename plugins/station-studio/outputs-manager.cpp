@@ -41,7 +41,20 @@ const OBSOutput &OutputsManager::Slot(Target target) const
 bool OutputsManager::Active(Target target) const
 {
 	const OBSOutput &out = Slot(target);
-	return out && obs_output_active(out);
+	return out && (obs_output_active(out) || obs_output_reconnecting(out));
+}
+
+OutputsManager::Telemetry OutputsManager::ReadTelemetry(Target target) const
+{
+	Telemetry result;
+	const OBSOutput &out = Slot(target);
+	if (out) {
+		result.active = obs_output_active(out);
+		result.reconnecting = obs_output_reconnecting(out);
+		result.bytes = obs_output_get_total_bytes(out);
+		result.droppedFrames = obs_output_get_frames_dropped(out);
+	}
+	return result;
 }
 
 QString OutputsManager::LastError(Target target) const
@@ -142,8 +155,12 @@ bool OutputsManager::CreateOutput(Target target, const StationSettings &s, OBSOu
 		/* SRT encrypts with a 10-79 character passphrase; other protocols
 		   here (UDP, RIST) are not encrypted by this output. */
 		const bool srt = QString::fromStdString(s.receiverUrl).startsWith("srt://", Qt::CaseInsensitive);
-		if (!s.receiverPassphrase.empty()) {
-			if (!srt) {
+		if (s.receiverRequiresPassphrase && s.receiverPassphrase.empty()) {
+   error = T("Error.CredentialRequired");
+   return false;
+  }
+  if (!s.receiverPassphrase.empty()) {
+   if (!srt) {
 				error = T("Error.PassphraseNeedsSrt");
 				return false;
 			}
@@ -264,7 +281,9 @@ bool OutputsManager::Start(Target target, const StationSettings &settings, QStri
 	if (Active(target)) {
 		return true;
 	}
-	if (!StartOutput(target, settings, error)) {
+	/* Close a stale output/server before recreating it after failure. */
+ Stop(target);
+ if (!StartOutput(target, settings, error)) {
 		return false;
 	}
 

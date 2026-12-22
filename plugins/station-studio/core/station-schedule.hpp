@@ -55,7 +55,8 @@ struct Slot {
 	uint8_t weekdays = kEveryDay;
 	std::optional<CivilDate> date; /* one-off slot; when set, weekdays is ignored */
 	SlotKind kind = SlotKind::Scene;
-	std::string target; /* scene name, source name, file path or URL */
+	std::string target; /* display name, file path or URL */
+	std::string targetUuid; /* stable OBS source/scene identifier */
 	bool loop = true;
 	bool enabled = true;
 };
@@ -92,6 +93,7 @@ public:
 	std::vector<Slot> entries;
 
 	std::vector<Occurrence> OccurrencesStartingOn(const CivilDate &date) const;
+	std::vector<Occurrence> OccurrencesOn(const CivilDate &date) const;
 
 	/* The occurrence that should be on air at `nowSeconds`.
 	   Rules when several slots cover the same instant:
@@ -109,7 +111,24 @@ public:
 	};
 	std::optional<Change> NextChange(int64_t nowSeconds, int horizonDays = 8) const;
 
-	/* Overlaps between recurring slots across one reference week. */
+	/* Effective daily playout, including gaps and resumed programmes. Every
+	   second of the selected civil day belongs to exactly one segment. */
+	struct RundownSegment {
+		int64_t startSeconds = 0;
+		int64_t endSeconds = 0;
+		std::optional<Occurrence> occurrence;
+	};
+	std::vector<RundownSegment> BuildRundown(const CivilDate &date) const;
+
+	struct MediaSequenceItem {
+		std::string title;
+		std::string path;
+		int durationMinutes = 0;
+	};
+	/* All-or-nothing insertion of sequential one-off slots, including midnight rollover. */
+	bool AppendMediaSequence(const CivilDate &date, int startMinute, const std::vector<MediaSequenceItem> &items);
+
+	/* Overlaps between recurring slots and any dated exceptions. */
 	std::vector<Overlap> FindOverlaps() const;
 
 	const Slot *Find(const std::string &id) const;

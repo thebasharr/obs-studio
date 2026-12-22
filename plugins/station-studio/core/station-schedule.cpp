@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <set>
 #include <tuple>
 
@@ -125,6 +126,20 @@ std::vector<Occurrence> Schedule::OccurrencesStartingOn(const CivilDate &date) c
 	return out;
 }
 
+std::vector<Occurrence> Schedule::OccurrencesOn(const CivilDate &date) const
+{
+ auto out = OccurrencesStartingOn(date);
+ const auto midnight = ToLocalSeconds(date, 0);
+ for (auto &occ : OccurrencesStartingOn(AddDays(date, -1))) {
+  if (occ.endSeconds > midnight)
+   out.push_back(std::move(occ));
+ }
+ std::sort(out.begin(), out.end(), [](const Occurrence &a, const Occurrence &b) {
+  return a.startSeconds < b.startSeconds;
+ });
+ return out;
+}
+
 static bool Beats(const Occurrence &a, const Occurrence &b)
 {
 	const bool aDated = a.slot.date.has_value();
@@ -168,7 +183,8 @@ std::optional<Schedule::Change> Schedule::NextChange(int64_t nowSeconds, int hor
 	const std::optional<Occurrence> current = ActiveAt(nowSeconds);
 	const std::string currentKey = current ? current->Key() : std::string();
 
-	const int64_t day = nowSeconds / kSecondsPerDay;
+	const int64_t day = nowSeconds >= 0 ? nowSeconds / kSecondsPerDay
+		: (nowSeconds - kSecondsPerDay + 1) / kSecondsPerDay;
 	const CivilDate today = CivilFromDays(day);
 
 	std::set<int64_t> boundaries;
@@ -191,6 +207,67 @@ std::optional<Schedule::Change> Schedule::NextChange(int64_t nowSeconds, int hor
 		}
 	}
 	return std::nullopt;
+}
+
+std::vector<Schedule::RundownSegment> Schedule::BuildRundown(const CivilDate &date) const
+{
+	const auto start = ToLocalSeconds(date, 0);
+	const auto end = start + kSecondsPerDay;
+	const auto occurrences = OccurrencesOn(date);
+	std::set<int64_t> boundaries{start, end};
+	for (const auto &occ : occurrences) {
+		boundaries.insert(std::clamp(occ.startSeconds, start, end));
+		boundaries.insert(std::clamp(occ.endSeconds, start, end));
+	}
+
+	std::vector<RundownSegment> result;
+	for (auto it = boundaries.begin(), next = std::next(it); next != boundaries.end(); ++it, ++next) {
+		std::optional<Occurrence> winner;
+		for (const auto &occ : occurrences) {
+			if (occ.startSeconds <= *it && *it < occ.endSeconds && (!winner || Beats(occ, *winner)))
+				winner = occ;
+		}
+		const auto key = winner ? winner->Key() : std::string();
+		if (!result.empty()) {
+			const auto &previous = result.back().occurrence;
+			if ((previous ? previous->Key() : std::string()) == key) {
+				result.back().endSeconds = *next;
+				continue;
+			}
+		}
+		result.push_back({*it, *next, std::move(winner)});
+	}
+	return result;
+}
+
+bool Schedule::AppendMediaSequence(const CivilDate &date, int startMinute,
+				   const std::vector<MediaSequenceItem> &items)
+{
+	if (startMinute < 0 || startMinute >= kMinutesPerDay || items.empty() ||
+	    CivilFromDays(DaysFromCivil(date)) != date)
+		return false;
+	int total = 0;
+	for (const auto &item : items) {
+		if (item.path.empty() || item.durationMinutes < 1 || item.durationMinutes > kMinutesPerDay ||
+		    total > kMinutesPerDay - item.durationMinutes)
+			return false;
+		total += item.durationMinutes;
+	}
+	int position = startMinute;
+	for (const auto &item : items) {
+		Slot slot;
+		slot.id = GenerateId();
+		slot.title = item.title.empty() ? item.path : item.title;
+		slot.target = item.path;
+		slot.kind = SlotKind::MediaFile;
+		slot.date = AddDays(date, position / kMinutesPerDay);
+		slot.startMinute = position % kMinutesPerDay;
+		slot.durationMinutes = item.durationMinutes;
+		slot.loop = false;
+		entries.push_back(std::move(slot));
+		position += item.durationMinutes;
+	}
+	return true;
 }
 
 std::vector<Overlap> Schedule::FindOverlaps() const
@@ -219,7 +296,20 @@ std::vector<Overlap> Schedule::FindOverlaps() const
 		}
 	}
 
-	std::set<std::tuple<std::string, std::string>> seen;
+	/* Include dated exceptions plus recurring neighbors around them. */
+ std::set<int64_t> exceptionDays;
+ for (const auto &slot : entries) {
+  if (slot.date && slot.enabled)
+   for (int offset = -1; offset <= 1; ++offset)
+    exceptionDays.insert(DaysFromCivil(*slot.date) + offset);
+ }
+ for (auto day : exceptionDays) {
+  for (auto &occ : OccurrencesStartingOn(CivilFromDays(day))) {
+   week.push_back(std::move(occ));
+  }
+ }
+
+ std::set<std::tuple<std::string, std::string>> seen;
 	std::vector<Overlap> out;
 	for (size_t i = 0; i < week.size(); i++) {
 		for (size_t j = i + 1; j < week.size(); j++) {
@@ -234,13 +324,17 @@ std::vector<Overlap> Schedule::FindOverlaps() const
 
 			std::string first = std::min(a.slot.id, b.slot.id);
 			std::string second = std::max(a.slot.id, b.slot.id);
-			if (!seen.insert({first, second}).second) {
-				continue;
-			}
+			const bool seenBefore = !seen.insert({first, second}).second;
 
 			const bool aInB = a.startSeconds >= b.startSeconds && a.endSeconds <= b.endSeconds;
 			const bool bInA = b.startSeconds >= a.startSeconds && b.endSeconds <= a.endSeconds;
-			out.push_back(Overlap{first, second, aInB || bInA});
+			if (!seenBefore) {
+    out.push_back(Overlap{first, second, aInB || bInA});
+   } else if (!aInB && !bInA) {
+    for (auto &overlap : out)
+     if (overlap.firstId == first && overlap.secondId == second)
+      overlap.nested = false;
+   }
 		}
 	}
 	return out;
