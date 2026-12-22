@@ -6,6 +6,7 @@
 #include "station-state.hpp"
 
 #include <QWidget>
+#include <QElapsedTimer>
 
 class QCheckBox;
 class QComboBox;
@@ -28,6 +29,7 @@ public:
 	void OnFinishedLoading();
 	void OnCollectionChanging();
 	void OnCollectionChanged();
+	void OnSceneListChanged();
 	void OnExit();
 
 	void OpenOutputsDialog();
@@ -40,6 +42,9 @@ private:
 	void RefreshDayView();
 	void RefreshTakeList();
 	void Persist();
+	void RestoreOutputs();
+	void RefreshLibrary();
+	void BindLegacyTargets();
 
 	void AddSlot(int weekday, int hour, bool oneOffOnSelectedDay);
 	void EditSlot(const std::string &id);
@@ -58,7 +63,11 @@ private:
 	QString onAirTitle_;
 	QString lastError_;
 	bool loaded_ = false;
+	bool stateReadable_ = true;
 	bool suspended_ = false;
+	QElapsedTimer outputRetry_;
+	QListWidget *library_;
+	int gridMinutes_ = 30;
 
 	QTimer *timer_;
 	QLabel *onAir_;

@@ -44,7 +44,7 @@ QString SlotDialog::DayName(int weekday)
 	return T(key.c_str());
 }
 
-SlotDialog::SlotDialog(const Slot &slot, QWidget *parent) : QDialog(parent), slot_(slot)
+SlotDialog::SlotDialog(const Slot &slot, QWidget *parent, const std::vector<std::string> &library) : QDialog(parent), slot_(slot), library_(library)
 {
 	setWindowTitle(slot.title.empty() ? T("Slot.NewTitle") : T("Slot.EditTitle"));
 	setMinimumWidth(480);
@@ -141,6 +141,10 @@ SlotDialog::SlotDialog(const Slot &slot, QWidget *parent) : QDialog(parent), slo
 
 	UpdateKindUi();
 	target_->setCurrentText(QString::fromStdString(slot.target));
+ if (!slot.targetUuid.empty()) {
+  OBSSourceAutoRelease source = obs_get_source_by_uuid(slot.targetUuid.c_str());
+  if (source) target_->setCurrentText(QString::fromUtf8(obs_source_get_name(source)));
+ }
 	date_->setEnabled(oneOff_->isChecked());
 	for (QCheckBox *d : days_) {
 		d->setEnabled(!oneOff_->isChecked());
@@ -159,7 +163,9 @@ void SlotDialog::UpdateKindUi()
 			target_->addItem(QString::fromUtf8(*n));
 		}
 		bfree(names);
-	} else if (kind == SlotKind::Source) {
+	} else if (kind == SlotKind::MediaFile) {
+  for (const auto &path : library_) target_->addItem(QString::fromStdString(path));
+ } else if (kind == SlotKind::Source) {
 		obs_enum_sources(
 			[](void *param, obs_source_t *source) {
 				const char *name = obs_source_get_name(source);
@@ -195,6 +201,18 @@ void SlotDialog::Accept()
 	s.title = title_->text().trimmed().toStdString();
 	s.kind = (SlotKind)kind_->currentData().toInt();
 	s.target = target_->currentText().trimmed().toStdString();
+ s.targetUuid.clear();
+ if (s.kind == SlotKind::Scene || s.kind == SlotKind::Source) {
+  OBSSourceAutoRelease source = obs_get_source_by_name(s.target.c_str());
+  if (source && (s.kind != SlotKind::Scene || obs_scene_from_source(source)))
+   s.targetUuid = obs_source_get_uuid(source);
+  else if (s.kind == slot_.kind && s.target == slot_.target)
+   s.targetUuid = slot_.targetUuid;
+  else {
+   QMessageBox::warning(this, windowTitle(), T("Error.SourceMissing").arg(QString::fromStdString(s.target)));
+   return;
+  }
+ }
 	s.startMinute = start_->time().hour() * 60 + start_->time().minute();
 	s.durationMinutes = duration_->value();
 	s.weekdays = 0;

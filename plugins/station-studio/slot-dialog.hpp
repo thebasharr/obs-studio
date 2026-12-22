@@ -19,7 +19,7 @@ class SlotDialog : public QDialog {
 	Q_OBJECT
 
 public:
-	SlotDialog(const Slot &slot, QWidget *parent);
+	SlotDialog(const Slot &slot, QWidget *parent, const std::vector<std::string> &library = {});
 	Slot Result() const { return slot_; }
 
 	static QString KindName(SlotKind kind);
@@ -31,6 +31,7 @@ private:
 	void Accept();
 
 	Slot slot_;
+	std::vector<std::string> library_;
 	QLineEdit *title_;
 	QComboBox *kind_;
 	QComboBox *target_;

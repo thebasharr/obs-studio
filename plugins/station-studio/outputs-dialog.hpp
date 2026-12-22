@@ -45,6 +45,8 @@ private:
 	QSpinBox *hlsPort_;
 	QCheckBox *hlsLanAccess_;
 	QCheckBox *hardwareEncoder_;
+	QCheckBox *restoreOutputs_;
+	QCheckBox *requirePassphrase_;
 	QLabel *encoderInUse_;
 	QLineEdit *playerUrl_;
 	QLineEdit *ytServer_;

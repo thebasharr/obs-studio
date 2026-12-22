@@ -55,7 +55,8 @@ struct Slot {
 	uint8_t weekdays = kEveryDay;
 	std::optional<CivilDate> date; /* one-off slot; when set, weekdays is ignored */
 	SlotKind kind = SlotKind::Scene;
-	std::string target; /* scene name, source name, file path or URL */
+	std::string target; /* display name, file path or URL */
+	std::string targetUuid; /* stable OBS source/scene identifier */
 	bool loop = true;
 	bool enabled = true;
 };
@@ -92,6 +93,7 @@ public:
 	std::vector<Slot> entries;
 
 	std::vector<Occurrence> OccurrencesStartingOn(const CivilDate &date) const;
+	std::vector<Occurrence> OccurrencesOn(const CivilDate &date) const;
 
 	/* The occurrence that should be on air at `nowSeconds`.
 	   Rules when several slots cover the same instant:
@@ -109,7 +111,7 @@ public:
 	};
 	std::optional<Change> NextChange(int64_t nowSeconds, int horizonDays = 8) const;
 
-	/* Overlaps between recurring slots across one reference week. */
+	/* Overlaps between recurring slots and any dated exceptions. */
 	std::vector<Overlap> FindOverlaps() const;
 
 	const Slot *Find(const std::string &id) const;

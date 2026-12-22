@@ -44,6 +44,12 @@ OutputsDialog::OutputsDialog(StationSettings &settings, OutputsManager &outputs,
 	auto *intro = new QLabel(T("Outputs.Intro"));
 	intro->setWordWrap(true);
 	root->addWidget(intro);
+ auto *credentialHint = new QLabel(T("Outputs.CredentialHint"));
+ credentialHint->setWordWrap(true);
+ root->addWidget(credentialHint);
+ restoreOutputs_ = new QCheckBox(T("Outputs.Restore"));
+ restoreOutputs_->setChecked(settings.restoreOutputs);
+ root->addWidget(restoreOutputs_);
 
 	auto *quality = new QGroupBox(T("Outputs.Quality"));
 	auto *qForm = new QFormLayout(quality);
@@ -91,6 +97,9 @@ OutputsDialog::OutputsDialog(StationSettings &settings, OutputsManager &outputs,
 	passRow->addWidget(receiverPassphrase_, 1);
 	passRow->addWidget(generate);
 	rForm->addRow(T("Outputs.Passphrase"), passRow);
+ requirePassphrase_ = new QCheckBox(T("Outputs.RequirePassphrase"));
+ requirePassphrase_->setChecked(settings.receiverRequiresPassphrase || !settings.receiverPassphrase.empty());
+ rForm->addRow(QString(), requirePassphrase_);
 	connect(generate, &QPushButton::clicked, this, [this]() {
 		/* 24 random letters and digits, shown so it can be copied to the receiver. */
 		static const char kChars[] = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
@@ -99,6 +108,7 @@ OutputsDialog::OutputsDialog(StationSettings &settings, OutputsManager &outputs,
 			pass += QChar(kChars[QRandomGenerator::system()->bounded((int)sizeof(kChars) - 1)]);
 		}
 		receiverPassphrase_->setText(pass);
+		requirePassphrase_->setChecked(true);
 		receiverPassphrase_->setEchoMode(QLineEdit::Normal);
 	});
 	auto *rHint = new QLabel(T("Outputs.ReceiverHint"));
@@ -177,6 +187,9 @@ void OutputsDialog::ApplyFields()
 	settings_.hardwareEncoder = hardwareEncoder_->isChecked();
 	settings_.receiverUrl = receiverUrl_->text().trimmed().toStdString();
 	settings_.receiverPassphrase = receiverPassphrase_->text().toStdString();
+ // Do not silently disable previously configured encryption after restart.
+ settings_.receiverRequiresPassphrase = requirePassphrase_->isChecked() || !settings_.receiverPassphrase.empty();
+ settings_.restoreOutputs = restoreOutputs_->isChecked();
 	settings_.hlsFolder = hlsFolder_->text().trimmed().toStdString();
 	settings_.hlsPort = hlsPort_->value();
 	settings_.hlsLanAccess = hlsLanAccess_->isChecked();
@@ -189,14 +202,20 @@ void OutputsDialog::ApplyFields()
 
 void OutputsDialog::Toggle(Row &row)
 {
-	if (outputs_.Active(row.target)) {
-		outputs_.Stop(row.target);
+	const int mask = 1 << static_cast<int>(row.target);
+ if (outputs_.Active(row.target) || (settings_.restoreOutputs && (settings_.desiredOutputs & mask))) {
+  settings_.desiredOutputs &= ~mask;
+  outputs_.Stop(row.target);
+  persist_();
 	} else {
 		ApplyFields();
 		QString error;
 		if (!outputs_.Start(row.target, settings_, error)) {
 			QMessageBox::warning(this, windowTitle(), T("Error.StartOutputDetail").arg(error));
-		}
+  } else {
+   settings_.desiredOutputs |= mask;
+   persist_();
+  }
 	}
 	Refresh();
 }
@@ -206,9 +225,10 @@ void OutputsDialog::Refresh()
 	for (Row &row : rows_) {
 		const bool active = outputs_.Active(row.target);
 		const QString err = outputs_.LastError(row.target);
-		row.status->setText(active ? T("Outputs.Running") : (err.isEmpty() ? T("Outputs.Stopped") : err));
+		const bool pending = settings_.restoreOutputs && (settings_.desiredOutputs & (1 << static_cast<int>(row.target)));
+  row.status->setText(active ? T("Outputs.Running") : (err.isEmpty() ? (pending ? T("Outputs.Recovering") : T("Outputs.Stopped")) : err));
 		row.status->setStyleSheet(active ? "color: #1b8a3a; font-weight: bold;" : QString());
-		row.toggle->setText(active ? T("Outputs.Stop") : T("Outputs.Start"));
+		row.toggle->setText(active || (settings_.restoreOutputs && (settings_.desiredOutputs & (1 << static_cast<int>(row.target)))) ? T("Outputs.Stop") : T("Outputs.Start"));
 	}
 	const QString encoder = outputs_.VideoEncoderName();
 	encoderInUse_->setText(encoder.isEmpty() ? T("Outputs.EncoderIdle") : T("Outputs.EncoderInUse").arg(encoder));
@@ -219,7 +239,20 @@ void OutputsDialog::Refresh()
 	audioKbps_->setEnabled(!encoding);
 	hardwareEncoder_->setEnabled(!encoding);
 
-	const bool webActive = outputs_.Active(OutputsManager::Target::Web);
+	const bool receiverActive = outputs_.Active(OutputsManager::Target::Receiver);
+ receiverUrl_->setEnabled(!receiverActive);
+ receiverPassphrase_->setEnabled(!receiverActive);
+ requirePassphrase_->setEnabled(!receiverActive);
+ const bool webActive = outputs_.Active(OutputsManager::Target::Web);
+ hlsFolder_->setEnabled(!webActive);
+ hlsPort_->setEnabled(!webActive);
+ hlsLanAccess_->setEnabled(!webActive);
+ const bool ytActive = outputs_.Active(OutputsManager::Target::YouTube);
+ ytServer_->setEnabled(!ytActive);
+ ytKey_->setEnabled(!ytActive);
+ const bool fbActive = outputs_.Active(OutputsManager::Target::Facebook);
+ fbServer_->setEnabled(!fbActive);
+ fbKey_->setEnabled(!fbActive);
 	playerUrl_->setText(webActive ? outputs_.WebPlayerUrl(settings_) : QString());
 }
 

@@ -20,13 +20,14 @@ class PlayoutController {
 public:
 	enum class Health { Ok, Ended, Error };
 
-	bool Play(const Slot &slot, QString &error);
-	bool PlayScene(const std::string &sceneName, QString &error);
+	bool Play(const Slot &slot, QString &error, int64_t elapsedMs = 0);
+	bool PlayEmergency(QString &error);
+	bool PlayScene(const std::string &sceneName, QString &error, const std::string &uuid = {});
 
 	void SetRadioMonitoring(bool enabled) { radioMonitoring_ = enabled; }
 
 	/* State of the managed media source currently on air (if any). */
-	Health CurrentHealth() const;
+	Health CurrentHealth();
 
 	/* Drop references before a scene collection is unloaded / on exit. */
 	void Release();
@@ -42,6 +43,9 @@ private:
 	bool radioMonitoring_ = true;
 	OBSWeakSourceAutoRelease onAirMedia_;
 	bool onAirLoops_ = true;
+ int64_t pendingSeekMs_ = 0;
+ int waitTicks_ = 0;
+ std::string expectedSceneUuid_;
 };
 
 } // namespace station

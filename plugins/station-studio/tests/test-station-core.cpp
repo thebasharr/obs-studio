@@ -254,6 +254,46 @@ static void TestEngineFailureRetry()
 	CHECK(eng.Tick(sch, At(2026, 10, 24, 2, 0)).type == SchedulerEngine::Decision::Type::Fallback);
 }
 
+static void TestDayIncludesOvernight()
+{
+ Schedule sch;
+ auto night = MakeSlot("night", 23 * 60, 180, 1u << 6);
+ sch.entries.push_back(night);
+ auto occurrences = sch.OccurrencesOn({2026, 10, 25});
+ CHECK(occurrences.size() == 1 && occurrences[0].slot.id == "night");
+ CHECK(sch.OccurrencesOn({2026, 10, 26}).empty());
+}
+
+static void TestDatedOverlap()
+{
+ Schedule sch;
+ sch.entries.push_back(MakeSlot("regular", 60, 120));
+ auto special = MakeSlot("special", 120, 120);
+ special.date = CivilDate{2026, 10, 24};
+ sch.entries.push_back(special);
+ auto overlaps = sch.FindOverlaps();
+ CHECK(overlaps.size() == 1 && !overlaps[0].nested);
+ CHECK(sch.ActiveAt(At(2026, 10, 24, 2, 30))->slot.id == "special");
+}
+
+static void TestRetryDeadlineAndInterruptedFailure()
+{
+ Schedule sch;
+ sch.entries.push_back(MakeSlot("a", 60, 120));
+ sch.entries.push_back(MakeSlot("insert", 120, 15));
+ SchedulerEngine eng(30);
+ eng.SetEnabled(true);
+ auto now = At(2026, 10, 24, 1, 0);
+ auto first = eng.Tick(sch, now);
+ eng.ReportFailure(first.occurrence->Key(), now, true);
+ eng.ReportFailure(first.occurrence->Key(), now + 30, true);
+ CHECK(eng.Tick(sch, now + 30).type == SchedulerEngine::Decision::Type::Play);
+ eng.ReportFailure(first.occurrence->Key(), now + 30, false);
+ CHECK(eng.Tick(sch, At(2026, 10, 24, 2, 0)).type == SchedulerEngine::Decision::Type::Play);
+ auto resume = eng.Tick(sch, At(2026, 10, 24, 2, 15));
+ CHECK(resume.type == SchedulerEngine::Decision::Type::Play && resume.occurrence->slot.id == "a");
+}
+
 int main()
 {
 	TestCalendar();
@@ -269,6 +309,9 @@ int main()
 	TestEngineManualHold();
 	TestEngineManualReleaseAtNextSlot();
 	TestEngineFailureRetry();
+	TestDayIncludesOvernight();
+	TestDatedOverlap();
+	TestRetryDeadlineAndInterruptedFailure();
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

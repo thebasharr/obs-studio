@@ -125,6 +125,20 @@ std::vector<Occurrence> Schedule::OccurrencesStartingOn(const CivilDate &date) c
 	return out;
 }
 
+std::vector<Occurrence> Schedule::OccurrencesOn(const CivilDate &date) const
+{
+ auto out = OccurrencesStartingOn(date);
+ const auto midnight = ToLocalSeconds(date, 0);
+ for (auto &occ : OccurrencesStartingOn(AddDays(date, -1))) {
+  if (occ.endSeconds > midnight)
+   out.push_back(std::move(occ));
+ }
+ std::sort(out.begin(), out.end(), [](const Occurrence &a, const Occurrence &b) {
+  return a.startSeconds < b.startSeconds;
+ });
+ return out;
+}
+
 static bool Beats(const Occurrence &a, const Occurrence &b)
 {
 	const bool aDated = a.slot.date.has_value();
@@ -168,7 +182,8 @@ std::optional<Schedule::Change> Schedule::NextChange(int64_t nowSeconds, int hor
 	const std::optional<Occurrence> current = ActiveAt(nowSeconds);
 	const std::string currentKey = current ? current->Key() : std::string();
 
-	const int64_t day = nowSeconds / kSecondsPerDay;
+	const int64_t day = nowSeconds >= 0 ? nowSeconds / kSecondsPerDay
+		: (nowSeconds - kSecondsPerDay + 1) / kSecondsPerDay;
 	const CivilDate today = CivilFromDays(day);
 
 	std::set<int64_t> boundaries;
@@ -219,7 +234,20 @@ std::vector<Overlap> Schedule::FindOverlaps() const
 		}
 	}
 
-	std::set<std::tuple<std::string, std::string>> seen;
+	/* Include dated exceptions plus recurring neighbors around them. */
+ std::set<int64_t> exceptionDays;
+ for (const auto &slot : entries) {
+  if (slot.date && slot.enabled)
+   for (int offset = -1; offset <= 1; ++offset)
+    exceptionDays.insert(DaysFromCivil(*slot.date) + offset);
+ }
+ for (auto day : exceptionDays) {
+  for (auto &occ : OccurrencesStartingOn(CivilFromDays(day))) {
+   week.push_back(std::move(occ));
+  }
+ }
+
+ std::set<std::tuple<std::string, std::string>> seen;
 	std::vector<Overlap> out;
 	for (size_t i = 0; i < week.size(); i++) {
 		for (size_t j = i + 1; j < week.size(); j++) {
@@ -234,13 +262,17 @@ std::vector<Overlap> Schedule::FindOverlaps() const
 
 			std::string first = std::min(a.slot.id, b.slot.id);
 			std::string second = std::max(a.slot.id, b.slot.id);
-			if (!seen.insert({first, second}).second) {
-				continue;
-			}
+			const bool seenBefore = !seen.insert({first, second}).second;
 
 			const bool aInB = a.startSeconds >= b.startSeconds && a.endSeconds <= b.endSeconds;
 			const bool bInA = b.startSeconds >= a.startSeconds && b.endSeconds <= a.endSeconds;
-			out.push_back(Overlap{first, second, aInB || bInA});
+			if (!seenBefore) {
+    out.push_back(Overlap{first, second, aInB || bInA});
+   } else if (!aInB && !bInA) {
+    for (auto &overlap : out)
+     if (overlap.firstId == first && overlap.secondId == second)
+      overlap.nested = false;
+   }
 		}
 	}
 	return out;

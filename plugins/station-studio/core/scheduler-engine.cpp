@@ -25,7 +25,11 @@ SchedulerEngine::Decision SchedulerEngine::Tick(const Schedule &schedule, int64_
 		lastKey_.reset();
 	}
 
-	if (!failedKey_.empty() && key == failedKey_) {
+	if (!failedKey_.empty() && key != failedKey_) {
+  failedKey_.clear();
+  retryAt_ = 0;
+ }
+ if (!failedKey_.empty() && key == failedKey_) {
 		if (retryAt_ == 0 || nowSeconds < retryAt_) {
 			return decision;
 		}
@@ -75,7 +79,7 @@ void SchedulerEngine::ReportFailure(const std::string &key, int64_t nowSeconds, 
 {
 	/* Repeated reports for the same failure must not keep pushing the retry
 	   further into the future, or the retry would never happen. */
-	if (key == failedKey_ && retry && retryAt_ > nowSeconds) {
+	if (key == failedKey_ && retry && retryAt_ != 0) {
 		return;
 	}
 	failedKey_ = key;
